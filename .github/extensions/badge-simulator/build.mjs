@@ -3,20 +3,22 @@
 //
 //   node .github/extensions/badge-simulator/build.mjs [--ref <git-ref>] [--site <checkout>]
 //
+// A normal rebuild reuses the recorded revision. Use --ref for a deliberate
+// upstream refresh or --site to build from an existing checkout.
 // It bundles src/entry.ts with the site's simulator modules into
 // web/simulator.js and records the site revision in web/BUILD_INFO.json. At
 // runtime the extension downloads (and caches) the MicroPython WASM runtime,
 // simulator filesystem and 3D model from that same revision, so the bundle and
 // runtime never drift apart. Requires git, npm and network access.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { values } = parseArgs({ options: { ref: { type: "string", default: "main" }, site: { type: "string" } } });
+const { values } = parseArgs({ options: { ref: { type: "string" }, site: { type: "string" } } });
 
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: ["ignore", "inherit", "inherit"] });
 const capture = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: "utf8" }).trim();
@@ -24,10 +26,12 @@ const capture = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: "ut
 let site = values.site;
 let cleanup = false;
 if (!site) {
+    const ref = values.ref ?? JSON.parse(readFileSync(join(here, "web", "BUILD_INFO.json"), "utf8")).revision;
+    if (!values.ref && !/^[a-f0-9]{40}$/.test(ref)) throw new Error("Missing pinned simulator revision");
     site = mkdtempSync(join(tmpdir(), "badge-simulator-site-"));
     cleanup = true;
     run("git", ["clone", "--quiet", "--filter=blob:none", "https://github.com/badger/badger.github.io.git", site]);
-    run("git", ["checkout", "--quiet", values.ref], site);
+    run("git", ["checkout", "--quiet", ref], site);
 }
 try {
     if (!existsSync(join(site, "node_modules", "esbuild"))) run("npm", ["ci", "--no-audit", "--no-fund", "--ignore-scripts"], site);
